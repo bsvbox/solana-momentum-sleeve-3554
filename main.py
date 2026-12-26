@@ -46,7 +46,7 @@ def on_batch(state, batch):
         close = state.close(symbol)
         if close and held.qty:
             avg_cost = held.cost / held.qty
-            if close < avg_cost * STOP_FRACTION:
+            if close < avg_cost * STOP_FRACTION:  # 3.5% hard stop
                 stops.append({"side": "sell", "symbol": symbol, "qty": held.qty,
                               "max_slippage_bps": 150})
     if stops:
@@ -57,7 +57,7 @@ def on_batch(state, batch):
         want, PENDING_BUY = PENDING_BUY, []
         return buy_orders(state, want)
 
-    if batch["seq"] - LAST_REBALANCE < REBALANCE_BARS:
+    if batch["seq"] - LAST_REBALANCE < REBALANCE_BARS:  # rebalance every 6 bars
         return []
     LAST_REBALANCE = batch["seq"]
     scored = sorted(
@@ -65,6 +65,7 @@ def on_batch(state, batch):
         key=lambda x: (x[0] is not None, x[0] or -9),
         reverse=True,
     )
+    # Top two sleeves only, and only above the momentum threshold.
     want = [s for score, s in scored[:2] if score is not None and score > MOMENTUM_THRESHOLD]
     sells = [{"side": "sell", "symbol": s, "qty": state.positions[s].qty,
               "max_slippage_bps": 150}
