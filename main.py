@@ -13,9 +13,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 import makefun_bars
 
 HISTORY = {}
-ENTRY_SEQ = {}
 PENDING_BUY = []
 LAST_REBALANCE = -10**9
+MOMENTUM_THRESHOLD = 0.012
+STOP_FRACTION = 0.965
+REBALANCE_BARS = 6
 
 
 def momentum(symbol):
@@ -44,7 +46,7 @@ def on_batch(state, batch):
         close = state.close(symbol)
         if close and held.qty:
             avg_cost = held.cost / held.qty
-            if close < avg_cost * 0.965:
+            if close < avg_cost * STOP_FRACTION:
                 stops.append({"side": "sell", "symbol": symbol, "qty": held.qty,
                               "max_slippage_bps": 150})
     if stops:
@@ -53,19 +55,9 @@ def on_batch(state, batch):
 
     if PENDING_BUY:
         want, PENDING_BUY = PENDING_BUY, []
-        orders = []
-        for symbol in want:
-            if symbol in state.positions:
-                continue
-            room = state.weight_room(symbol)
-            amount = min(room, state.cash // max(1, len(want)), state.equity // 4)
-            if amount >= 1_000_000:
-                orders.append({"side": "buy", "symbol": symbol,
-                               "notional_quote_units": amount,
-                               "max_slippage_bps": 150})
-        return orders
+        return buy_orders(state, want)
 
-    if batch["seq"] - LAST_REBALANCE < 6:
+    if batch["seq"] - LAST_REBALANCE < REBALANCE_BARS:
         return []
     LAST_REBALANCE = batch["seq"]
     scored = sorted(
@@ -73,7 +65,7 @@ def on_batch(state, batch):
         key=lambda x: (x[0] is not None, x[0] or -9),
         reverse=True,
     )
-    want = [s for score, s in scored[:2] if score is not None and score > 0.012]
+    want = [s for score, s in scored[:2] if score is not None and score > MOMENTUM_THRESHOLD]
     sells = [{"side": "sell", "symbol": s, "qty": state.positions[s].qty,
               "max_slippage_bps": 150}
              for s in list(state.positions) if s not in want]
@@ -81,10 +73,10 @@ def on_batch(state, batch):
         PENDING_BUY = want
         return sells
     PENDING_BUY = want
-    return on_batch_buy(state, want)
+    return buy_orders(state, want)
 
 
-def on_batch_buy(state, want):
+def buy_orders(state, want):
     orders = []
     for symbol in want:
         if symbol in state.positions:
